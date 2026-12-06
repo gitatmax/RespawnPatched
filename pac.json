@@ -1,0 +1,8 @@
+{
+  "tool": "repo",
+  "name": "RespawnPatched",
+  "slug": "respawn-patched",
+  "version": "1.3.0",
+  "changelog": "Guests who have the mod can respawn everyone with their own key. On-screen messages for the auto-respawn countdown and for what a key press did. Nothing revives a player in the first 1.5 seconds after they die. Added auto-respawn, off by default.",
+  "dll": "dist/Respawn/Respawn.dll"
+}

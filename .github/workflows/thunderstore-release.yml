@@ -1,0 +1,111 @@
+# Builds, packages, and publishes this mod to Thunderstore.
+#
+# Run it from the Actions tab. It defaults to a dry run that builds and
+# packages without uploading; untick dry_run to publish the version in
+# manifest.json. Thunderstore versions are immutable, so every release needs
+# a higher version number.
+#
+# It is not triggered by tags: publish.ps1 tags v<version> for the GitHub
+# release that Pacmax reads, and that should not also upload to Thunderstore.
+#
+# One-time setup, in this repository's settings under Secrets and variables,
+# then Actions:
+#   secret   THUNDERSTORE_TOKEN - API token of a Thunderstore service account
+#   variable THUNDERSTORE_TEAM  - the team the package publishes under
+name: Thunderstore release
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and package only, don't upload"
+        type: boolean
+        default: true
+
+env:
+  COMMUNITY: repo
+  # Thunderstore category: client-side for a mod installed by whoever wants
+  # its effect, server-side for a host-only mod.
+  SIDE: server-side
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Read the manifest
+        id: mod
+        run: |
+          set -euo pipefail
+
+          # The folder and zip are named after the project file. The
+          # Thunderstore package name comes from the manifest, which can
+          # differ from it.
+          mod=$(basename src/*.csproj .csproj)
+          package=$(jq -r .name manifest.json)
+          version=$(jq -r .version_number manifest.json)
+          description=$(jq -r .description manifest.json)
+          website=$(jq -r '.website_url // ""' manifest.json)
+
+          {
+            echo "mod=$mod"
+            echo "package=$package"
+            echo "version=$version"
+            echo "website=$website"
+            echo "description<<MANIFEST_DESCRIPTION"
+            echo "$description"
+            echo "MANIFEST_DESCRIPTION"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $package $version"
+
+      - name: Build and package
+        run: ./tools/package-thunderstore.sh
+
+      - name: Upload zip as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.mod.outputs.mod }}-${{ steps.mod.outputs.version }}
+          path: dist/thunderstore/${{ steps.mod.outputs.mod }}-${{ steps.mod.outputs.version }}.zip
+          if-no-files-found: error
+
+      - name: Check publish credentials
+        if: ${{ !inputs.dry_run }}
+        env:
+          TEAM: ${{ vars.THUNDERSTORE_TEAM }}
+          TOKEN: ${{ secrets.THUNDERSTORE_TOKEN }}
+        run: |
+          if [ -z "$TEAM" ]; then
+            echo "::error::repository variable THUNDERSTORE_TEAM is not set"
+            exit 1
+          fi
+          if [ -z "$TOKEN" ]; then
+            echo "::error::repository secret THUNDERSTORE_TOKEN is not set"
+            exit 1
+          fi
+
+      # Uploads the zip built above as-is. Category slugs come from
+      # https://thunderstore.io/api/experimental/community/repo/category/ - if
+      # the upload is rejected for an unknown category, check them there.
+      - name: Publish to Thunderstore
+        if: ${{ !inputs.dry_run }}
+        uses: GreenTF/upload-thunderstore-package@v4.3
+        with:
+          namespace: ${{ vars.THUNDERSTORE_TEAM }}
+          name: ${{ steps.mod.outputs.package }}
+          version: ${{ steps.mod.outputs.version }}
+          description: ${{ steps.mod.outputs.description }}
+          website: ${{ steps.mod.outputs.website }}
+          community: ${{ env.COMMUNITY }}
+          token: ${{ secrets.THUNDERSTORE_TOKEN }}
+          file: dist/thunderstore/${{ steps.mod.outputs.mod }}-${{ steps.mod.outputs.version }}.zip
+          categories: |
+            mods
+            ${{ env.SIDE }}
